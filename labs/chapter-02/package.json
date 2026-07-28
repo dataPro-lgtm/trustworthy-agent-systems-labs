@@ -1,0 +1,12 @@
+{
+  "name": "chapter-02-three-ledgers-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "demo": "node src/demo.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

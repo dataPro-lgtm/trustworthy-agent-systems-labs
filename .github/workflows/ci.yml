@@ -1,0 +1,30 @@
+name: Verify labs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chapter-02:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Validate Compose
+        run: docker compose config
+
+      - name: Run tests
+        run: docker compose run --rm chapter02 npm test
+
+      - name: Run demo and write report
+        run: docker compose run --rm chapter02 npm run demo
+
+      - name: Validate machine-readable report
+        run: |
+          node -e 'const r=require("./reports/chapter-02-latest.json"); if (r.passed !== true) process.exit(1)'

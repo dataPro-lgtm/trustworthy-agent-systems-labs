@@ -1,0 +1,18 @@
+{
+  "chapter": 2,
+  "generatedAt": "2026-07-28T03:30:24.236Z",
+  "checks": {
+    "firstExecutionCommitted": true,
+    "retryDeduplicated": true,
+    "singleDownstreamEffect": true,
+    "tamperedPlanRejected": true
+  },
+  "observed": {
+    "planDigest": "sha256:ad853cace8ef4798cbb35703d4874a34a317e0b8ad28e36322930b038fec8a37",
+    "idempotencyKey": "sha256:0759fac8da49458451fe4af061974de329ec435d99489be85e124a8483c11efd",
+    "refundId": "refund-1",
+    "downstreamEffectCount": 1,
+    "tamperErrorCode": "PLAN_DIGEST_MISMATCH"
+  },
+  "passed": true
+}

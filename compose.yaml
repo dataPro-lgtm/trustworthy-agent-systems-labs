@@ -1,0 +1,9 @@
+name: trustworthy-agent-systems-labs
+
+services:
+  chapter02:
+    image: node:24-alpine
+    working_dir: /workspace/labs/chapter-02
+    volumes:
+      - .:/workspace
+    command: ["npm", "test"]
