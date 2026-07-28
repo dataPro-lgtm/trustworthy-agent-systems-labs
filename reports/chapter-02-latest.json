@@ -1,18 +1,23 @@
 {
   "chapter": 2,
-  "generatedAt": "2026-07-28T03:30:24.236Z",
+  "generatedAt": "2026-07-28T03:59:12.418Z",
   "checks": {
     "firstExecutionCommitted": true,
     "retryDeduplicated": true,
-    "singleDownstreamEffect": true,
-    "tamperedPlanRejected": true
+    "oneEffectPerLogicalOperation": true,
+    "tamperedPlanRejected": true,
+    "crashObserved": true,
+    "crashRecoveredWithoutDuplicate": true,
+    "staleAuthorityRejected": true
   },
   "observed": {
-    "planDigest": "sha256:ad853cace8ef4798cbb35703d4874a34a317e0b8ad28e36322930b038fec8a37",
-    "idempotencyKey": "sha256:0759fac8da49458451fe4af061974de329ec435d99489be85e124a8483c11efd",
+    "planDigest": "sha256:43bb59da20bb8bffbd57ac7bae700c6d962df0abf926ab61799e6ef3fddc5f49",
+    "idempotencyKey": "sha256:157c7cd685ef4132b3d85f09197d017620f26b98b4078feb3614bc99064fa304",
     "refundId": "refund-1",
-    "downstreamEffectCount": 1,
-    "tamperErrorCode": "PLAN_DIGEST_MISMATCH"
+    "downstreamEffectCount": 2,
+    "tamperErrorCode": "PLAN_DIGEST_MISMATCH",
+    "crashErrorCode": "SIMULATED_CRASH_AFTER_TOOL_SUCCESS",
+    "staleAuthorityErrorCode": "AUTHORITY_STALE"
   },
   "passed": true
 }

@@ -10,12 +10,14 @@
 
 ### Chapter 02：三套状态机
 
-验证四个核心不变量：
+验证六个核心不变量：
 
 1. 人工审批绑定的是结构化计划的确定版本。
 2. 过期、撤销、actor 不匹配和 scope 不足的授权会被拒绝。
-3. 一个幂等键只能绑定一个计划 digest。
-4. 相同逻辑动作重试不会产生第二次下游副作用。
+3. 审批之后若 authority epoch 变化，提交时必须重新授权。
+4. 幂等键标识稳定业务意图，请求指纹单独检测“同键异参”。
+5. 相同逻辑动作重试不会产生第二次下游副作用。
+6. 下游成功、本地提交前崩溃，恢复后仍只产生一次副作用。
 
 运行测试：
 
@@ -27,8 +29,8 @@ docker compose run --rm chapter02 npm test
 预期摘要：
 
 ```text
-tests 8
-pass 8
+tests 12
+pass 12
 fail 0
 ```
 
@@ -44,7 +46,10 @@ docker compose run --rm chapter02 npm run demo
 [PASS] first execution state=committed deduplicated=false
 [PASS] retry state=committed deduplicated=true
 [PASS] downstream effect count=1
+[PASS] injected crash observed code=SIMULATED_CRASH_AFTER_TOOL_SUCCESS
+[PASS] crash recovery state=committed toolDeduplicated=true
 [PASS] tampered plan rejected code=PLAN_DIGEST_MISMATCH
+[PASS] stale authority rejected code=AUTHORITY_STALE
 [REPORT] passed=true
 ```
 

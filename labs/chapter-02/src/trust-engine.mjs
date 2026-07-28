@@ -44,6 +44,7 @@ export function computePlanDigest(plan) {
 export function createPlan(input) {
   const plan = {
     requestId: input.requestId,
+    operationId: input.operationId,
     planId: input.planId,
     planVersion: input.planVersion ?? 1,
     actorId: input.actorId,
@@ -62,14 +63,28 @@ export function approvePlan(input) {
     approvalId: input.approvalId,
     subjectId: input.subjectId,
     actorId: input.plan.actorId,
+    operationId: input.plan.operationId,
+    resource: input.resource ?? input.plan.params.customerId,
     approvedPlanDigest: computePlanDigest(input.plan),
     scopes: [...input.scopes].sort(),
+    authorityEpoch: input.authorityEpoch ?? 1,
     expiresAt: input.expiresAt,
     revokedAt: null,
   };
 }
 
-export function validateApproval({ plan, approval, now = new Date() }) {
+export function validateApproval({
+  plan,
+  approval,
+  currentAuthorityEpoch,
+  now = new Date(),
+}) {
+  if (!Number.isInteger(currentAuthorityEpoch)) {
+    throw new TrustEngineError(
+      "AUTHORITY_CONTEXT_REQUIRED",
+      "Commit-time authorization requires the current authority epoch.",
+    );
+  }
   const currentDigest = computePlanDigest(plan);
   if (currentDigest !== approval.approvedPlanDigest) {
     throw new TrustEngineError(
@@ -81,6 +96,18 @@ export function validateApproval({ plan, approval, now = new Date() }) {
     throw new TrustEngineError(
       "ACTOR_MISMATCH",
       "The acting agent differs from the approved actor.",
+    );
+  }
+  if (plan.operationId !== approval.operationId) {
+    throw new TrustEngineError(
+      "OPERATION_MISMATCH",
+      "The approval is bound to another logical operation.",
+    );
+  }
+  if (plan.params.customerId !== approval.resource) {
+    throw new TrustEngineError(
+      "RESOURCE_MISMATCH",
+      "The target resource differs from the approved resource.",
     );
   }
   if (approval.revokedAt) {
@@ -95,15 +122,20 @@ export function validateApproval({ plan, approval, now = new Date() }) {
       `The approval does not grant scope ${plan.action}.`,
     );
   }
+  if (approval.authorityEpoch !== currentAuthorityEpoch) {
+    throw new TrustEngineError(
+      "AUTHORITY_STALE",
+      "The authority changed after approval; commit-time reauthorization is required.",
+    );
+  }
   return currentDigest;
 }
 
-export function deriveIdempotencyKey({ plan, approval }) {
+export function deriveIdempotencyKey({ plan }) {
   return sha256(
     stableStringify({
-      requestId: plan.requestId,
-      planDigest: computePlanDigest(plan),
-      approvalId: approval.approvalId,
+      operationId: plan.operationId,
+      actorId: plan.actorId,
       action: plan.action,
     }),
   );
@@ -143,26 +175,33 @@ export class ActionLedger {
     return records[idempotencyKey] ?? null;
   }
 
-  async prepare({ idempotencyKey, planDigest, tool, now }) {
+  async prepare({ idempotencyKey, requestFingerprint, tool, now }) {
     const records = await this.store.read();
     const existing = records[idempotencyKey];
     if (existing) {
-      if (existing.planDigest !== planDigest) {
+      if (existing.requestFingerprint !== requestFingerprint) {
         throw new TrustEngineError(
           "IDEMPOTENCY_CONFLICT",
-          "The idempotency key is already bound to another plan.",
+          "The logical operation is already bound to another request payload.",
         );
       }
-      return existing;
+      records[idempotencyKey] = {
+        ...existing,
+        attempts: existing.attempts + 1,
+        lastAttemptAt: now.toISOString(),
+      };
+      await this.store.write(records);
+      return records[idempotencyKey];
     }
     const record = {
       idempotencyKey,
-      planDigest,
+      requestFingerprint,
       state: "prepared",
       attempts: 1,
       tool,
       result: null,
       createdAt: now.toISOString(),
+      lastAttemptAt: now.toISOString(),
       committedAt: null,
     };
     records[idempotencyKey] = record;
@@ -228,30 +267,43 @@ export async function executeApprovedPlan({
   approval,
   ledger,
   tool,
+  currentAuthorityEpoch,
+  faultAfterToolSuccess = false,
   now = new Date(),
 }) {
-  const planDigest = validateApproval({ plan, approval, now });
-  const idempotencyKey = deriveIdempotencyKey({ plan, approval });
-  const existing = await ledger.find(idempotencyKey);
-  if (existing?.state === "committed") {
+  const requestFingerprint = validateApproval({
+    plan,
+    approval,
+    currentAuthorityEpoch,
+    now,
+  });
+  const idempotencyKey = deriveIdempotencyKey({ plan });
+
+  const prepared = await ledger.prepare({
+    idempotencyKey,
+    requestFingerprint,
+    tool: "refund-service",
+    now,
+  });
+  if (prepared.state === "committed") {
     return {
       state: "committed",
       deduplicated: true,
       idempotencyKey,
-      result: existing.result,
+      result: prepared.result,
     };
   }
 
-  await ledger.prepare({
-    idempotencyKey,
-    planDigest,
-    tool: "refund-service",
-    now,
-  });
   const result = await tool.execute({
     idempotencyKey,
     params: plan.params,
   });
+  if (faultAfterToolSuccess) {
+    throw new TrustEngineError(
+      "SIMULATED_CRASH_AFTER_TOOL_SUCCESS",
+      "The downstream effect committed, but the local Action Ledger did not.",
+    );
+  }
   await ledger.commit({
     idempotencyKey,
     result,

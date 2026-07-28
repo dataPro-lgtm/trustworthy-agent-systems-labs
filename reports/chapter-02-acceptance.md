@@ -17,6 +17,10 @@
 3. 相同逻辑动作重试不会产生第二次副作用。
 4. 审批后修改执行参数会被拒绝。
 5. 过期、撤销、actor 不匹配和 scope 不足会被拒绝。
+6. authority epoch 改变后，旧审批在提交时被拒绝。
+7. 下游成功、本地提交前崩溃后，可以用同一幂等键恢复。
+8. 同一 operation ID 的不同请求指纹会被识别为冲突。
+9. 调用方没有提供提交时权限上下文时 fail closed。
 
 ## 2. 执行命令
 
@@ -33,9 +37,9 @@ git diff --check
 ## 3. 单元测试结果
 
 ```text
-tests 8
+tests 12
 suites 0
-pass 8
+pass 12
 fail 0
 cancelled 0
 skipped 0
@@ -52,6 +56,10 @@ todo 0
 - 撤销审批返回 `APPROVAL_REVOKED`。
 - acting agent 不匹配返回 `ACTOR_MISMATCH`。
 - scope 不足返回 `SCOPE_DENIED`。
+- authority epoch 改变返回 `AUTHORITY_STALE`。
+- 缺少提交时 authority context 返回 `AUTHORITY_CONTEXT_REQUIRED`。
+- 下游成功、本地提交前故障被注入并安全恢复，下游 effect 数量不增加。
+- 同 operation ID 换参数并重新审批仍返回 `IDEMPOTENCY_CONFLICT`。
 
 ## 4. 演示结果
 
@@ -59,18 +67,23 @@ todo 0
 [PASS] first execution state=committed deduplicated=false
 [PASS] retry state=committed deduplicated=true
 [PASS] downstream effect count=1
+[PASS] injected crash observed code=SIMULATED_CRASH_AFTER_TOOL_SUCCESS
+[PASS] crash recovery state=committed toolDeduplicated=true
 [PASS] tampered plan rejected code=PLAN_DIGEST_MISMATCH
+[PASS] stale authority rejected code=AUTHORITY_STALE
 [REPORT] passed=true
 ```
 
 观测值：
 
 ```text
-planDigest=sha256:ad853cace8ef4798cbb35703d4874a34a317e0b8ad28e36322930b038fec8a37
-idempotencyKey=sha256:0759fac8da49458451fe4af061974de329ec435d99489be85e124a8483c11efd
+planDigest=sha256:43bb59da20bb8bffbd57ac7bae700c6d962df0abf926ab61799e6ef3fddc5f49
+idempotencyKey=sha256:157c7cd685ef4132b3d85f09197d017620f26b98b4078feb3614bc99064fa304
 refundId=refund-1
-downstreamEffectCount=1
+downstreamEffectCount=2
 tamperErrorCode=PLAN_DIGEST_MISMATCH
+crashErrorCode=SIMULATED_CRASH_AFTER_TOOL_SUCCESS
+staleAuthorityErrorCode=AUTHORITY_STALE
 ```
 
 机器可读报告：
@@ -106,7 +119,7 @@ name: trustworthy-agent-systems-labs
 
 - 多进程并发安全。
 - 数据库事务和唯一约束。
-- 崩溃后 reconciliation。
+- 无下游幂等支持时的业务键 reconciliation。
 - 完整 compensation workflow。
 - 真实 OAuth/Agent workload identity。
 - OpenClaw 运行时集成。
