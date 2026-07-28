@@ -24,6 +24,7 @@ async function fixture() {
   );
   const plan = createPlan({
     requestId: "req-test",
+    operationId: "refund:order-O-2026-042",
     planId: "plan-test",
     actorId: "agent:support",
     action: "refund.create",
@@ -39,6 +40,7 @@ async function fixture() {
     subjectId: "user:operator",
     plan,
     scopes: ["refund.create"],
+    authorityEpoch: 7,
     expiresAt: "2099-01-01T00:00:00.000Z",
   });
   return {
@@ -47,6 +49,7 @@ async function fixture() {
     tool,
     plan,
     approval,
+    currentAuthorityEpoch: 7,
     cleanup: () => rm(dir, { recursive: true, force: true }),
   };
 }
@@ -79,6 +82,26 @@ test("retry returns the committed result without a second effect", async (t) => 
   const retry = await executeApprovedPlan(f);
   assert.equal(retry.deduplicated, true);
   assert.equal(retry.result.refundId, first.result.refundId);
+  assert.equal(await f.tool.effectCount(), 1);
+});
+
+test("crash after tool success is recovered without a second effect", async (t) => {
+  const f = await fixture();
+  t.after(f.cleanup);
+  await assert.rejects(
+    executeApprovedPlan({
+      ...f,
+      faultAfterToolSuccess: true,
+    }),
+    (error) =>
+      error instanceof TrustEngineError &&
+      error.code === "SIMULATED_CRASH_AFTER_TOOL_SUCCESS",
+  );
+  assert.equal(await f.tool.effectCount(), 1);
+
+  const recovered = await executeApprovedPlan(f);
+  assert.equal(recovered.state, "committed");
+  assert.equal(recovered.result.toolDeduplicated, true);
   assert.equal(await f.tool.effectCount(), 1);
 });
 
@@ -146,4 +169,66 @@ test("missing action scope is denied", async (t) => {
     (error) =>
       error instanceof TrustEngineError && error.code === "SCOPE_DENIED",
   );
+});
+
+test("approval becomes stale when the authority epoch changes", async (t) => {
+  const f = await fixture();
+  t.after(f.cleanup);
+  await assert.rejects(
+    executeApprovedPlan({
+      ...f,
+      currentAuthorityEpoch: 8,
+    }),
+    (error) =>
+      error instanceof TrustEngineError && error.code === "AUTHORITY_STALE",
+  );
+  assert.equal(await f.tool.effectCount(), 0);
+});
+
+test("missing commit-time authority context fails closed", async (t) => {
+  const f = await fixture();
+  t.after(f.cleanup);
+  const { currentAuthorityEpoch: _omitted, ...withoutAuthorityContext } = f;
+  await assert.rejects(
+    executeApprovedPlan(withoutAuthorityContext),
+    (error) =>
+      error instanceof TrustEngineError &&
+      error.code === "AUTHORITY_CONTEXT_REQUIRED",
+  );
+  assert.equal(await f.tool.effectCount(), 0);
+});
+
+test("same operation id with a different approved payload is a conflict", async (t) => {
+  const f = await fixture();
+  t.after(f.cleanup);
+  await executeApprovedPlan(f);
+
+  const revisedPlan = createPlan({
+    ...f.plan,
+    planVersion: 2,
+    params: {
+      ...f.plan.params,
+      amountCents: 999999,
+    },
+  });
+  const revisedApproval = approvePlan({
+    approvalId: "approval-revised",
+    subjectId: "user:operator",
+    plan: revisedPlan,
+    scopes: ["refund.create"],
+    authorityEpoch: 7,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+  });
+
+  await assert.rejects(
+    executeApprovedPlan({
+      ...f,
+      plan: revisedPlan,
+      approval: revisedApproval,
+    }),
+    (error) =>
+      error instanceof TrustEngineError &&
+      error.code === "IDEMPOTENCY_CONFLICT",
+  );
+  assert.equal(await f.tool.effectCount(), 1);
 });

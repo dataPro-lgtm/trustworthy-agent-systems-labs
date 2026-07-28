@@ -27,6 +27,7 @@ const tool = new IdempotentRefundTool(
 
 const plan = createPlan({
   requestId: "req-1001",
+  operationId: "refund:order-O-2026-042",
   planId: "plan-refund-1001",
   planVersion: 1,
   actorId: "agent:support",
@@ -44,6 +45,7 @@ const approval = approvePlan({
   subjectId: "user:operator-7",
   plan,
   scopes: ["refund.create"],
+  authorityEpoch: 7,
   expiresAt: "2099-01-01T00:00:00.000Z",
 });
 
@@ -52,6 +54,7 @@ const first = await executeApprovedPlan({
   approval,
   ledger,
   tool,
+  currentAuthorityEpoch: 7,
 });
 console.log(
   `[PASS] first execution state=${first.state} deduplicated=${first.deduplicated}`,
@@ -62,6 +65,7 @@ const retry = await executeApprovedPlan({
   approval,
   ledger,
   tool,
+  currentAuthorityEpoch: 7,
 });
 console.log(
   `[PASS] retry state=${retry.state} deduplicated=${retry.deduplicated}`,
@@ -69,6 +73,49 @@ console.log(
 
 const effectCountAfterRetry = await tool.effectCount();
 console.log(`[PASS] downstream effect count=${effectCountAfterRetry}`);
+
+const crashPlan = createPlan({
+  ...plan,
+  requestId: "req-1002",
+  operationId: "refund:order-O-2026-043",
+  planId: "plan-refund-1002",
+});
+const crashApproval = approvePlan({
+  approvalId: "approval-1002",
+  subjectId: "user:operator-7",
+  plan: crashPlan,
+  scopes: ["refund.create"],
+  authorityEpoch: 7,
+  expiresAt: "2099-01-01T00:00:00.000Z",
+});
+
+let crashCode = null;
+try {
+  await executeApprovedPlan({
+    plan: crashPlan,
+    approval: crashApproval,
+    ledger,
+    tool,
+    currentAuthorityEpoch: 7,
+    faultAfterToolSuccess: true,
+  });
+} catch (error) {
+  if (!(error instanceof TrustEngineError)) {
+    throw error;
+  }
+  crashCode = error.code;
+  console.log(`[PASS] injected crash observed code=${error.code}`);
+}
+const recovered = await executeApprovedPlan({
+  plan: crashPlan,
+  approval: crashApproval,
+  ledger,
+  tool,
+  currentAuthorityEpoch: 7,
+});
+console.log(
+  `[PASS] crash recovery state=${recovered.state} toolDeduplicated=${recovered.result.toolDeduplicated}`,
+);
 
 const tamperedPlan = {
   ...plan,
@@ -85,6 +132,7 @@ try {
     approval,
     ledger,
     tool,
+    currentAuthorityEpoch: 7,
   });
 } catch (error) {
   if (!(error instanceof TrustEngineError)) {
@@ -95,14 +143,35 @@ try {
 }
 
 const finalEffectCount = await tool.effectCount();
+let staleAuthorityCode = null;
+try {
+  await executeApprovedPlan({
+    plan,
+    approval,
+    ledger,
+    tool,
+    currentAuthorityEpoch: 8,
+  });
+} catch (error) {
+  if (!(error instanceof TrustEngineError)) {
+    throw error;
+  }
+  staleAuthorityCode = error.code;
+  console.log(`[PASS] stale authority rejected code=${error.code}`);
+}
+
 const report = {
   chapter: 2,
   generatedAt: new Date().toISOString(),
   checks: {
     firstExecutionCommitted: first.state === "committed",
     retryDeduplicated: retry.deduplicated === true,
-    singleDownstreamEffect: finalEffectCount === 1,
+    oneEffectPerLogicalOperation: finalEffectCount === 2,
     tamperedPlanRejected: tamperCode === "PLAN_DIGEST_MISMATCH",
+    crashObserved: crashCode === "SIMULATED_CRASH_AFTER_TOOL_SUCCESS",
+    crashRecoveredWithoutDuplicate:
+      recovered.result.toolDeduplicated === true && finalEffectCount === 2,
+    staleAuthorityRejected: staleAuthorityCode === "AUTHORITY_STALE",
   },
   observed: {
     planDigest: plan.planDigest,
@@ -110,6 +179,8 @@ const report = {
     refundId: first.result.refundId,
     downstreamEffectCount: finalEffectCount,
     tamperErrorCode: tamperCode,
+    crashErrorCode: crashCode,
+    staleAuthorityErrorCode: staleAuthorityCode,
   },
 };
 report.passed = Object.values(report.checks).every(Boolean);
